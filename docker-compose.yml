@@ -1,0 +1,78 @@
+version: '3.8' 
+
+services: # Sekcja główna, w której definiujemy wszystkie kontenery 
+
+  nginx:
+    image: nginx:1.25-alpine # Pobiera lekki obraz serwera WWW
+    container_name: lemp_nginx # Nadaje nazwę kontenerowi
+    ports:
+      - "4001:80" # Przekierowuje port 4001 na port 80 wewnątrz kontenera
+    networks:
+      - frontend # Podłącza kontener do sieci dostępnej "z zewnątrz"
+      - backend # Podłącza kontener do sieci wewnętrznej (aby widział kontener PHP)
+    volumes:
+      - ./html:/var/www/html # Mapuje folder "html" na laptopie z miejscem, skąd Nginx czyta stronę
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro # Wgrywa konfigurację Nginxa w trybie tylko do odczytu
+    depends_on:
+      - php # Czeka z uruchomieniem Nginxa, aż kontener z PHP będzie gotowy
+
+  php:
+    image: php:8.2-fpm-alpine # Pobiera obraz "silnika" PHP
+    container_name: lemp_php
+    networks:
+      - backend # PHP działa tylko w zamkniętej sieci backend (nie ma dostępu prosto z internetu)
+    volumes:
+      - ./html:/var/www/html # Musi widzieć ten sam folder z kodem strony co Nginx
+
+  mysql:
+    image: mysql:8.0 # Pobiera obraz bazy danych
+    container_name: lemp_mysql
+    networks:
+      - backend # Baza jest w 100% schowana w zamkniętej sieci wewnętrznej
+    volumes:
+      - mysql_data:/var/lib/mysql # Używa wewnętrznego wolumenu Dockera do bezpiecznego zapisu plików bazy
+    environment: # Przekazuje do bazy informacje, gdzie ma szukać swoich ustawień startowych
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/db_root_password
+      MYSQL_DATABASE_FILE: /run/secrets/db_name
+      MYSQL_USER_FILE: /run/secrets/db_user
+      MYSQL_PASSWORD_FILE: /run/secrets/db_password
+    secrets: # Wstrzykuje konkretne sekrety do tego kontenera
+      - db_root_password
+      - db_name
+      - db_user
+      - db_password
+
+  phpmyadmin:
+    image: phpmyadmin:5.2-apache # Pobiera interfejs graficzny do zarządzania bazą
+    container_name: lemp_phpmyadmin
+    ports:
+      - "6001:80" # Panel będzie dostępny pod localhost:6001
+    networks:
+      - frontend # Musi być na zewnątrz, żebyś mógł wejść na panel w przeglądarce
+      - backend # Musi być podłączony do zaplecza, żeby "widział" kontener bazy MySQL
+    environment:
+      PMA_HOST: mysql # Nazwa bazy
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/db_root_password # Przekazuje hasło roota z sekretu
+    secrets:
+      - db_root_password
+    depends_on:
+      - mysql # Czeka z uruchomieniem panelu, aż baza się podniesie
+
+# DEKLARACJE STRUKTURY
+
+networks: # Tworzymy dwie sztuczne sieci mostkowe
+  frontend: # Sieć dla aplikacji mających kontakt z zewnętrznym użytkownikiem
+  backend: # Zamknięta sieć dla silnika aplikacji i bazy
+
+volumes: # Rezerwujemy miejsce na dysku zarządzane przez samego Dockera
+  mysql_data: # Żeby dane z bazy nie zniknęły po restarcie kontenera
+
+secrets: # Wskazujemy Dockerowi, skąd ma brać dane wrażliwe (Sekrety)
+  db_root_password:
+    file: ./db_root_password.txt # Z lokalnego pliku tekstowego na komputerze
+  db_name:
+    file: ./db_name.txt
+  db_user:
+    file: ./db_user.txt
+  db_password:
+    file: ./db_password.txt
